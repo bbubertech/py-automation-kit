@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import json
 from collections.abc import Sequence
 
 from autokit import __version__
@@ -28,7 +29,21 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--queue", help="queue name (default: AUTOKIT_QUEUE)")
     worker.add_argument("--burst", action="store_true", help="exit when the queue is empty")
 
+    quotes = commands.add_parser("quotes", help="log in to quotes.toscrape.com and print quotes")
+    quotes.add_argument("--username", default="demo")
+    quotes.add_argument("--password", default="demo")
+    quotes.add_argument("--headed", action="store_true", help="show the browser window")
+
     return parser
+
+
+async def run_quotes(args: argparse.Namespace) -> None:
+    from autokit.browser import FlowRunner
+    from autokit.flows.quotes import login_and_collect
+
+    runner = FlowRunner(headless=not args.headed, storage_state=".auth/quotes.json")
+    result = await runner.run(login_and_collect(args.username, args.password))
+    print(json.dumps(result.data, indent=2, ensure_ascii=False))
 
 
 async def run_worker(settings: Settings, args: argparse.Namespace) -> None:
@@ -57,6 +72,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "worker":
         asyncio.run(run_worker(settings, args))
+        return 0
+
+    if args.command == "quotes":
+        asyncio.run(run_quotes(args))
         return 0
 
     parser.print_help()

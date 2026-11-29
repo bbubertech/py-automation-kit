@@ -64,11 +64,36 @@ async with PoliteClient(user_agent="my-bot/1.0 (+contact)", requests_per_second=
 - keeps cookies for the session; `save_cookies` / `load_cookies` reuse a login later
 - optional `ProxyPool` rotates proxies and rests the ones that fail
 
+## Browser flows
+
+Flows are lists of plain steps, so they read like a checklist and are easy to test:
+
+```python
+from autokit.browser import Click, Extract, Fill, Flow, FlowRunner, Goto, WaitFor
+
+flow = Flow("quotes-login", [
+    Goto("https://quotes.toscrape.com/login"),
+    Fill("#username", "demo"),
+    Fill("#password", "demo", secret=True),
+    Click("input[type=submit]"),
+    WaitFor("a[href='/logout']"),
+    Extract("quotes", ".quote .text", many=True),
+])
+result = await FlowRunner(storage_state=".auth/quotes.json").run(flow)
+```
+
+The runner saves the browser session after a successful run and reuses it next time,
+masks secret values in logs, and saves a full-page screenshot when a step fails.
+
+```bash
+autokit quotes --headed
+```
+
 ## Roadmap
 
 - [x] Project setup, CI
 - [x] Redis job queue and worker with retries
 - [x] Async HTTP client with rate limiting and retries
-- [ ] Browser flows on Playwright
+- [x] Browser flows on Playwright
 - [ ] Scraping pipeline and Excel/PDF reports
 - [ ] Monitoring, alerts and Docker
