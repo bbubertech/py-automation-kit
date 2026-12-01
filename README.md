@@ -89,11 +89,25 @@ masks secret values in logs, and saves a full-page screenshot when a step fails.
 autokit quotes --headed
 ```
 
+## Scraping pipeline and reports
+
+```bash
+autokit books --pages 5 --out reports
+```
+
+1. Reads page 1 of the books.toscrape.com catalogue to learn the page count, then
+   fetches the other pages concurrently (bounded by a semaphore and the rate limiter).
+2. Parses each product card into a typed `Book` (price as `Decimal`, rating 1 to 5).
+3. Upserts into SQLite keyed by URL, so running it again updates rows instead of
+   duplicating them and keeps `first_seen` / `last_seen`.
+4. Writes `books.xlsx` (header styling, frozen header row, filters, summary sheet) and a
+   one-page `books.pdf` summary.
+
 ## Roadmap
 
 - [x] Project setup, CI
 - [x] Redis job queue and worker with retries
 - [x] Async HTTP client with rate limiting and retries
 - [x] Browser flows on Playwright
-- [ ] Scraping pipeline and Excel/PDF reports
+- [x] Scraping pipeline and Excel/PDF reports
 - [ ] Monitoring, alerts and Docker
