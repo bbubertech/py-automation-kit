@@ -8,6 +8,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
-data/
-reports/
-.auth/
+/data/
+/reports/
+/.auth/
