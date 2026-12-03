@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import importlib
 import json
+import logging
 from collections.abc import Sequence
 
 from autokit import __version__
@@ -38,7 +39,55 @@ def build_parser() -> argparse.ArgumentParser:
     books.add_argument("--pages", type=int, help="limit the number of catalogue pages")
     books.add_argument("--out", default="reports", help="directory for the Excel and PDF files")
 
+    health = commands.add_parser("health", help="check workers and queue; exit 1 if unhealthy")
+    health.add_argument("--queue", help="queue name (default: AUTOKIT_QUEUE)")
+    health.add_argument("--max-dead", type=int, default=0)
+
+    watch = commands.add_parser("watch", help="alert when part of a page changes")
+    watch.add_argument("--url", required=True)
+    watch.add_argument("--selector", required=True, help="CSS selector of the part to watch")
+    watch.add_argument("--every", type=float, default=0, help="repeat every N seconds")
+    watch.add_argument("--webhook", help="chat webhook URL for alerts (else alerts are logged)")
+
     return parser
+
+
+class LogAlerter:
+    async def send(self, subject: str, body: str) -> None:
+        logging.getLogger("autokit.alerts").warning("%s\n%s", subject, body)
+
+
+async def run_watch(settings: Settings, args: argparse.Namespace) -> None:
+    from autokit.http import PoliteClient
+    from autokit.monitor import ChangeMonitor, WebhookAlerter
+
+    alerter = WebhookAlerter(args.webhook) if args.webhook else LogAlerter()
+    async with PoliteClient(
+        user_agent=settings.user_agent, requests_per_second=settings.requests_per_second
+    ) as http:
+        monitor = ChangeMonitor(http, alerter, state_file=f"{settings.data_dir}/watch-state.json")
+        while True:
+            await monitor.check(args.url, args.selector)
+            if args.every <= 0:
+                return
+            await asyncio.sleep(args.every)
+
+
+async def run_health(settings: Settings, args: argparse.Namespace) -> int:
+    from redis.asyncio import Redis
+
+    from autokit.monitor import health_report
+    from autokit.queue import RedisQueue
+
+    redis = Redis.from_url(settings.redis_url)
+    try:
+        report = await health_report(
+            RedisQueue(redis, args.queue or settings.queue_name), max_dead=args.max_dead
+        )
+    finally:
+        await redis.aclose()
+    print(json.dumps(report, indent=2))
+    return 0 if report["healthy"] else 1
 
 
 async def run_books(settings: Settings, args: argparse.Namespace) -> None:
@@ -83,12 +132,23 @@ async def run_worker(settings: Settings, args: argparse.Namespace) -> None:
     for module in args.modules:
         importlib.import_module(module)
 
+    from autokit.monitor import Heartbeat
+
     redis = Redis.from_url(settings.redis_url)
-    worker = Worker(RedisQueue(redis, args.queue or settings.queue_name))
+    queue = RedisQueue(redis, args.queue or settings.queue_name)
+    worker = Worker(queue)
     worker.install_signal_handlers()
+    heartbeat = Heartbeat(queue)
+    beats = asyncio.create_task(
+        heartbeat.run(
+            worker.stopping, lambda: {"processed": worker.processed, "failed": worker.failed}
+        )
+    )
     try:
         await worker.run(burst=args.burst)
     finally:
+        worker.stopping.set()
+        await beats
         await redis.aclose()
 
 
@@ -101,6 +161,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "worker":
         asyncio.run(run_worker(settings, args))
+        return 0
+
+    if args.command == "health":
+        return asyncio.run(run_health(settings, args))
+
+    if args.command == "watch":
+        asyncio.run(run_watch(settings, args))
         return 0
 
     if args.command == "books":

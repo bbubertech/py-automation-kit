@@ -8,7 +8,22 @@ Examples only target sites made for scraping practice, such as
 [books.toscrape.com](https://books.toscrape.com) and
 [quotes.toscrape.com](https://quotes.toscrape.com).
 
-Work in progress. The roadmap below tracks what is done.
+## Architecture
+
+```mermaid
+flowchart LR
+    CLI[autokit CLI] -->|enqueue| Q[(Redis queue)]
+    Q -->|LMOVE| W[Worker]
+    W -->|heartbeat| Q
+    W --> T{Task}
+    T --> H[PoliteClient<br/>robots, rate limit, retries]
+    T --> B[FlowRunner<br/>Playwright]
+    H --> S[(SQLite)]
+    S --> R[Excel and PDF reports]
+    M[ChangeMonitor] --> H
+    M -->|on change| A[Webhook or e-mail alert]
+    HC[autokit health] -->|reads heartbeats| Q
+```
 
 ## Stack
 
@@ -103,6 +118,26 @@ autokit books --pages 5 --out reports
 4. Writes `books.xlsx` (header styling, frozen header row, filters, summary sheet) and a
    one-page `books.pdf` summary.
 
+## Monitoring
+
+- Each worker writes a heartbeat key with a 30 second TTL. `autokit health` lists live
+  workers and queue sizes and exits with 1 when no worker is alive or jobs pile up in the
+  dead list, so it works as a Docker health check or a cron alert.
+- `autokit watch --url ... --selector ... --every 900 --webhook https://...` watches one
+  part of a page (a price, a stock label) and posts to a chat webhook when it changes.
+  `SmtpAlerter` sends e-mail instead.
+- `AUTOKIT_LOG_FORMAT=json` prints one JSON object per log line.
+
+## Docker
+
+```bash
+docker compose up -d --build
+docker compose run --rm worker books --pages 3
+docker compose run --rm worker health
+```
+
+The image installs Chromium with Playwright, so browser flows run inside it too.
+
 ## Roadmap
 
 - [x] Project setup, CI
@@ -110,4 +145,4 @@ autokit books --pages 5 --out reports
 - [x] Async HTTP client with rate limiting and retries
 - [x] Browser flows on Playwright
 - [x] Scraping pipeline and Excel/PDF reports
-- [ ] Monitoring, alerts and Docker
+- [x] Monitoring, alerts and Docker
